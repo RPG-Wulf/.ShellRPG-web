@@ -96,12 +96,13 @@ let latestSnapshot = null;
 // Laedt die gekapselten WWW-UI-Module nur einmal nach, damit die Hauptdatei Steuerlogik bleibt und die Praesentation modularisiert wird.
 async function loadUiModules() {
   if (uiModules) return uiModules;
-  const [statusPanel, mapView, particleLayer] = await Promise.all([
+  const [statusPanel, mapView, particleLayer, inventoryView] = await Promise.all([
     import("/src/features/status/statusPanel.js"),
     import("/src/features/map/mapView.js"),
     import("/src/features/atmosphere/particleLayer.js"),
+    import("/src/features/inventory/inventoryView.js"),
   ]);
-  uiModules = { statusPanel, mapView, particleLayer };
+  uiModules = { statusPanel, mapView, particleLayer, inventoryView };
   return uiModules;
 }
 
@@ -326,10 +327,13 @@ function syncTopbarMeta(status) {
 
 function cardSprite(src, label) {
   const wrap = el("div", "sprite-card");
-  const img = document.createElement("img");
-  img.src = normalizeAssetPath(src);
-  img.alt = label;
-  wrap.appendChild(img);
+  const asset = normalizeAssetPath(src);
+  if (asset) {
+    const img = document.createElement("img");
+    img.src = asset;
+    img.alt = label;
+    wrap.appendChild(img);
+  }
   wrap.appendChild(el("div", "sprite-label", label));
   return wrap;
 }
@@ -511,32 +515,6 @@ function renderCharacter(panel, status, equipment, buffs) {
     list.append(buffsNode);
   }
   panel.append(list);
-}
-
-function renderInventory(panel, inventory) {
-  panel.innerHTML = "";
-  panel.append(el("h2", "", "Inventar"));
-  const grid = el("div", "inventory-grid");
-  inventory.forEach((entry) => {
-    const card = cardSprite(entry.sprite, `${entry.item_name} x${entry.quantity}`);
-    const meta = el("div", "sprite-meta", `${entry.category} · ${entry.quality}`);
-    card.append(meta);
-    if (entry.affixes?.length) card.append(el("div", "sprite-affix", entry.affixes.join(" · ")));
-    grid.append(card);
-  });
-  panel.append(grid);
-  if (weatherMap?.fronts?.length) {
-    const fronts = el('div', 'stack');
-    fronts.append(el('h3', '', 'Wetterfronten'));
-    weatherMap.fronts.forEach((front) => fronts.append(el('p', 'small', `${front.label} · ${front.name} · Zentrum ${front.x},${front.y} · Vektor ${front.velocity.x},${front.velocity.y} · Radius ${front.radius}`)));
-    panel.append(fronts);
-  }
-  if (weatherRegions?.regions?.length) {
-    const reg = el('div', 'stack');
-    reg.append(el('h3', '', 'Regionale Fronten'));
-    weatherRegions.regions.forEach((entry) => reg.append(el('p', 'small', `${entry.label} · ${entry.outlook} · Stärke ${entry.severity}${entry.fronts?.length ? ' · ' + entry.fronts.join(', ') : ''}`)));
-    panel.append(reg);
-  }
 }
 
 function renderMarket(panel, market) {
@@ -2161,7 +2139,15 @@ function renderSnapshot(
   renderScene(document.getElementById("scene-panel"), snapshot.status);
   renderMap(document.getElementById("map-panel"), snapshot.map_tiles);
   renderCharacter(document.getElementById("character-panel"), snapshot.status, snapshot.equipment, snapshot.buffs);
-  renderInventory(document.getElementById("inventory-panel"), snapshot.inventory);
+  uiModules.inventoryView.renderInventoryPanel(
+    document.getElementById("inventory-panel"), snapshot.inventory, snapshot.equipment,
+    {
+      status: snapshot.status,
+      canEquip: controlWriteAllowed(snapshot.status),
+      normalizeAssetPath,
+      onEquip: (itemId) => sendCommand(`equip ${itemId}`),
+    },
+  );
   renderMarket(document.getElementById("market-panel"), snapshot.market);
   renderCombat(document.getElementById("combat-panel"), snapshot.combat, snapshot.status);
   renderCity(document.getElementById("city-panel"), snapshot.city);
@@ -2351,7 +2337,7 @@ async function loadState(messageOverride = null) {
 async function sendCommand(command) {
   try {
     await ensureSession();
-    if (guardObserverWrite(latestSnapshot?.status, command, command)) return;
+    if (guardObserverWrite(latestSnapshot?.status, command, command)) return "Steuerung nicht verfügbar.";
     const payload = JSON.stringify({ command });
     const snapshot = await fetchJson('/api/command', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: payload });
     applySnapshot(snapshot);
@@ -2361,10 +2347,13 @@ async function sendCommand(command) {
     } else {
       setRosterFeedback(snapshot.message || 'Kommando an den autoritativen Server zugestellt.', 'feedback-success');
     }
+    return snapshot.message;
   } catch (error) {
     sessionReady = false;
     setLiveConnectionState("offline");
-    renderGatewayError(`Kommando konnte nicht an den privaten Server zugestellt werden: ${error.message}`);
+    const message = `Kommando konnte nicht an den privaten Server zugestellt werden: ${error.message}`;
+    renderGatewayError(message);
+    return message;
   }
 }
 

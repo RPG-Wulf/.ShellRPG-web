@@ -581,9 +581,12 @@ function renderCity(panel, city) {
   panel.append(el("h2", "", "Stadt & Garnison"));
   if (!city) {
     panel.append(el("p", "", "Noch keine gegründete Stadt."));
-    panel.append(el("button", "small-button", "Stadt hier gründen")).addEventListener("click", () => {
+    const foundCity = el("button", "small-button", "Stadt hier gründen");
+    foundCity.type = "button";
+    foundCity.addEventListener("click", () => {
       document.getElementById("command-input").value = "city found Morgenwacht";
     });
+    panel.append(foundCity);
     return;
   }
   panel.append(el("p", "", `${city.city_name} · Gouverneur: ${city.governor_name}`));
